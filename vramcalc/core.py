@@ -259,6 +259,11 @@ class Ledger:
     weights_source: str
     weights_detail: str
     weights_estimated: bool
+    #: True when the byte total is the official **bf16** shard size relabelled as
+    #: fp16 (2 bytes/element either way) because no separate FP16 file exists at
+    #: the pinned revision. It is neither an exact file of that quantisation nor
+    #: an estimate, so both ``estimated`` and this flag must be read.
+    weights_size_equivalent: bool
     kv_bytes_per_token: int
     kv_bytes_total: int
     manual_overhead_bytes: int
@@ -297,6 +302,10 @@ class Ledger:
                 "source": self.weights_source,
                 "detail": self.weights_detail,
                 "estimated": self.weights_estimated,
+                # An `estimated: false` alone read as "exact file of this quant",
+                # which is false for fp16: the official shards are bfloat16 and no
+                # separate FP16 file exists at the pinned revision.
+                "size_equivalent": self.weights_size_equivalent,
             },
             "kv_cache": {
                 "bytes_per_token": self.kv_bytes_per_token,
@@ -380,6 +389,7 @@ def compute_ledger(
         )
 
     entry, estimated = model_quant_entry(model, quant, allow_estimate=allow_estimate)
+    size_equivalent = entry.get("source") == "official_safetensors_size_equivalent"
 
     kv_bpt = kv_bytes_per_token(geom, kv_dtype)
     kv_total = kv_bpt * context * batch
@@ -427,6 +437,11 @@ def compute_ledger(
             "repository publishes no file of that type. Treat it as approximate and verify against the "
             "actual file you run."
         )
+    if size_equivalent:
+        notes.append(
+            "Weights are an fp16 SIZE EQUIVALENT, not a separate FP16 file: the official shards at this "
+            "revision are bfloat16 at 2 bytes per element, so the resident size is identical."
+        )
 
     return Ledger(
         model_id=model.get("id", ""),
@@ -440,6 +455,7 @@ def compute_ledger(
         weights_source=str(entry["source"]),
         weights_detail=str(entry.get("detail", "")),
         weights_estimated=estimated,
+        weights_size_equivalent=size_equivalent,
         kv_bytes_per_token=kv_bpt,
         kv_bytes_total=kv_total,
         manual_overhead_bytes=overhead_bytes,

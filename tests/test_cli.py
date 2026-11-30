@@ -371,3 +371,53 @@ def test_legacy_heuristic_without_params_is_refused_in_json_mode_too():
     assert payload["error"] == "legacy_heuristic_requires_params"
     assert payload["details"]["flag"] == "--legacy-heuristic"
     assert payload["details"]["required"] == "--params"
+
+
+# --- P1-20: the CLI called an fp16 SIZE EQUIVALENT an exact official file ----
+# The web UI has always badged fp16 as "size equivalent" (no separate FP16 file
+# exists at the pinned revision: the shards are bfloat16 at 2 bytes/element).
+# The CLI printed the raw machine token `official_safetensors_size_equivalent`
+# in the human report, `estimated: false` in JSON (which reads as "exact
+# official file" to any script that branches on it), and `models` listed fp16
+# under the header "exact quantisations". Same asset, two different honesty
+# levels - the CLI must not claim a file that does not exist.
+
+
+def test_fp16_ledger_says_size_equivalent_in_human_output():
+    res = run("calc", "--model", "qwen2.5-7b-instruct", "--quant", "fp16", "--ctx", "8192")
+    assert res.returncode == 0, res.stderr
+    out = res.stdout
+    assert "SIZE EQUIVALENT" in out
+    assert "not a separate" in out.lower()
+    # a human report must not leak the internal machine token as its explanation
+    assert "official_safetensors_size_equivalent" not in out
+
+
+def test_fp16_json_carries_size_equivalent_flag_without_claiming_exact_file():
+    res = run("calc", "--model", "qwen2.5-7b-instruct", "--quant", "fp16", "--ctx", "8192", "--json")
+    assert res.returncode == 0, res.stderr
+    payload = json.loads(res.stdout)
+    weights = payload["weights"]
+    assert weights["size_equivalent"] is True
+    # it is not an estimate either - it is the official bf16 size, relabelled
+    assert weights["estimated"] is False
+    assert any("size equivalent" in n.lower() for n in payload["notes"])
+
+
+def test_exact_gguf_quant_is_not_flagged_as_size_equivalent():
+    res = run("calc", "--model", "qwen2.5-7b-instruct", "--quant", "q4_k_m", "--ctx", "8192", "--json")
+    assert res.returncode == 0, res.stderr
+    weights = json.loads(res.stdout)["weights"]
+    assert weights["size_equivalent"] is False
+    assert weights["estimated"] is False
+
+
+def test_models_separates_exact_files_from_size_equivalents():
+    res = run("models")
+    assert res.returncode == 0, res.stderr
+    exact_lines = [ln for ln in res.stdout.splitlines() if "exact official file" in ln.lower()]
+    assert exact_lines, res.stdout
+    # fp16 has no file of its own: it must never sit on the exact-files line
+    assert all("fp16" not in ln for ln in exact_lines), exact_lines
+    assert any("size equivalent" in ln.lower() and "fp16" in ln for ln in res.stdout.splitlines())
+    assert "exact quantisations" not in res.stdout
