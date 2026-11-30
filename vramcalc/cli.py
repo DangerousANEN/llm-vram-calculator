@@ -14,7 +14,7 @@ import sys
 
 from . import __version__
 from .errors import CalcError, InvalidParameter
-from .catalog import corpus_facts, get_model, list_models, published_quants
+from .catalog import corpus_facts, estimated_quants, get_model, list_models, published_quants
 from .core import (
     GIB,
     KV_DTYPE_BYTES,
@@ -41,6 +41,24 @@ note: the `bench` subcommand is temporarily disabled in this release (no network
 
 def _gib(n: int) -> str:
     return f"{n / GIB:.3f} GiB"
+
+
+#: Human wording for the machine ``weights.source`` codes. A report must not
+#: print the internal token as its explanation, and fp16 must not be described
+#: as a file: at the pinned revisions no separate FP16 file exists.
+_WEIGHTS_SOURCE_TEXT = {
+    "official_gguf": "exact byte sum of the official GGUF files at the pinned revision",
+    "official_safetensors": "exact byte sum of the official bf16 safetensors shards at the pinned revision",
+    "official_safetensors_size_equivalent": (
+        "official bf16 safetensors shards, reported as an fp16 size equivalent "
+        "(there is no separate FP16 file at this revision)"
+    ),
+    "estimated_bytes_per_param": "labelled estimate: bytes/parameter x a parameter count derived from the config",
+}
+
+
+def _weights_source_text(source: str) -> str:
+    return _WEIGHTS_SOURCE_TEXT.get(str(source), str(source))
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -130,9 +148,24 @@ def _print_models(as_json: bool) -> int:
             f"{cfg['num_key_value_heads']} KV heads"
         )
         qs = []
+        size_equivalents = []
         for q in published_quants(m):
-            qs.append(f"{q} ({m['weights'][q]['bytes']} B)")
-        print(f"    exact quantisations: {', '.join(qs)}")
+            entry = m["weights"][q]
+            # fp16 is not a file at these revisions: the official shards are
+            # bfloat16, so the "fp16" total is the same bytes under another name.
+            if entry.get("source") == "official_safetensors_size_equivalent":
+                size_equivalents.append(f"{q} ({entry['bytes']} B)")
+            else:
+                qs.append(f"{q} ({entry['bytes']} B)")
+        print(f"    exact official files: {', '.join(qs)}")
+        if size_equivalents:
+            print(
+                f"    size equivalent     : {', '.join(size_equivalents)}"
+                " - no separate file of this type exists; the official bf16 shards are the same 2 bytes/element"
+            )
+        est = estimated_quants(m)
+        if est:
+            print(f"    estimated only      : {', '.join(est)} (requires --allow-estimate, labelled as approximate)")
     print()
     print("Unsupported families (MoE, MLA, sliding window, hybrid attention) are refused, never approximated.")
     return 0
@@ -158,8 +191,13 @@ def _print_ledger(d: dict) -> None:
     )
     print("-" * 68)
     print(f" weights           : {_gib(d['weights']['bytes']):>12}  ({d['weights']['bytes']} bytes)")
-    print(f"   source          : {d['weights']['source']}")
-    print(f"   {d['weights']['detail']}")
+    print(f"   source          : {_weights_source_text(d['weights']['source'])}")
+    # For the two official-file sources the detail line repeats the source line
+    # word for word; only the size-equivalent and estimate codes add information.
+    if d["weights"]["source"] not in ("official_gguf", "official_safetensors"):
+        print(f"   {d['weights']['detail']}")
+    if d["weights"]["size_equivalent"]:
+        print("   !! SIZE EQUIVALENT, not a separate FP16 file at this revision")
     if d["weights"]["estimated"]:
         print("   !! ESTIMATE, not an official file size")
     print(f" KV cache          : {_gib(d['kv_cache']['bytes']):>12}"

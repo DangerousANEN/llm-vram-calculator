@@ -75,8 +75,11 @@ ledger_total       = weights_bytes + kv_bytes + manual_overhead_bytes
 | `qwen3-4b` | `Qwen/Qwen3-4B` | `1cfa9a7208912126459214e8b04321603b3df60c` | `bc640142c66e1fdd12af0bd68f40445458f3869b` |
 
 Weights come from the official file listings at those revisions: the exact byte
-sum of the safetensors shards (`bf16`/`fp16`) or of the official GGUF shards
-(`q8_0`, `q6_k`, `q5_k_m`, `q5_0`, `q4_k_m`, …). If a requested quantisation has
+sum of the bfloat16 safetensors shards or of the official GGUF shards
+(`q8_0`, `q6_k`, `q5_k_m`, `q5_0`, `q4_k_m`, …). `fp16` is a **size equivalent**,
+not a separate file: the shards at these revisions are bfloat16 at 2 bytes per
+element, so the resident size is identical, and both the CLI report and the JSON
+(`size_equivalent: true`) say so. If a requested quantisation has
 no official listing, the CLI refuses and offers `--allow-estimate`: a labelled
 bytes-per-parameter estimate whose parameter count is derived from the config
 (attention Q/K/V including the output projection, the three MLP matrices,
