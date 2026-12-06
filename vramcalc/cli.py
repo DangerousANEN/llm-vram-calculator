@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 
 from . import __version__
@@ -400,6 +401,23 @@ def _cmd_bench(args) -> int:
     return 0  # pragma: no cover - unreachable while the probe is disabled
 
 
+def _silence_closed_stdout() -> None:
+    """Point stdout at /dev/null after the reader closed the pipe.
+
+    Once a reader such as ``| head`` exits, every further write raises
+    ``BrokenPipeError`` - and even a handled one is retried by the interpreter's
+    final flush, which prints "Exception ignored on flushing sys.stdout". Taking
+    the descriptor out of the way makes both the pending flush and any later
+    write harmless. This is not an error path: a truncated answer means the
+    reader stopped early, so the exit code stays 0.
+    """
+    try:
+        devnull = os.open(os.devnull, os.O_WRONLY)
+        os.dup2(devnull, sys.stdout.fileno())
+    except (OSError, ValueError, AttributeError):  # pragma: no cover - best effort
+        pass
+
+
 def main(argv=None) -> int:
     raw = list(sys.argv[1:] if argv is None else argv)
     # convenience: allow `vram-calc --model X --ctx 8192` without the subcommand.
@@ -418,13 +436,22 @@ def main(argv=None) -> int:
     args = parser.parse_args(raw)
     as_json = bool(getattr(args, "json", False))
     try:
+        code = 0
         if args.cmd == "models":
-            return _print_models(as_json)
-        if args.cmd == "bench":
-            return _cmd_bench(args)
-        if args.cmd == "calc":
-            return _cmd_calc(args)
-        parser.print_help()
+            code = _print_models(as_json)
+        elif args.cmd == "bench":
+            code = _cmd_bench(args)
+        elif args.cmd == "calc":
+            code = _cmd_calc(args)
+        else:
+            parser.print_help()
+        sys.stdout.flush()
+        return code
+    except BrokenPipeError:
+        # the reader (`| head`, a short-lived parent) closed the pipe: the answer
+        # was cut short by the caller, not by us. Silence the retried flush and
+        # exit 0 so a pipeline step is not reported as a failed command.
+        _silence_closed_stdout()
         return 0
     except CalcError as exc:
         if as_json:
