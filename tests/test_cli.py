@@ -421,3 +421,56 @@ def test_models_separates_exact_files_from_size_equivalents():
     assert all("fp16" not in ln for ln in exact_lines), exact_lines
     assert any("size equivalent" in ln.lower() and "fp16" in ln for ln in res.stdout.splitlines())
     assert "exact quantisations" not in res.stdout
+
+
+# --- 2.1.8: a closed stdout pipe must not turn into a traceback ------------
+# `python -m vramcalc models --json | head -2` is an ordinary way to read the
+# catalogue, but the CLI died with `BrokenPipeError: [Errno 32] Broken pipe`
+# and exit code 1 the moment the reader closed the pipe early. A traceback on
+# stderr and a non-zero exit read like a broken tool, and any `| head` in a
+# Makefile, CI step or shell pipeline turns into a failure.
+#
+# The read end is closed BEFORE the child writes, which is what makes the write
+# fail deterministically: reading a few bytes first would let the whole 27 KB
+# answer fit into the 64 KB pipe buffer and hide the defect (that is exactly
+# why the first version of these tests passed on the broken code).
+
+
+def _run_with_closed_stdout(args):
+    env = dict(os.environ)
+    env["PYTHONPATH"] = str(ROOT)
+    proc = subprocess.Popen(
+        [sys.executable, "-m", "vramcalc", *args],
+        cwd=str(ROOT),
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    proc.stdout.close()  # no reader left: every further write gets EPIPE
+    err = proc.stderr.read()
+    proc.stderr.close()
+    rc = proc.wait(timeout=60)
+    return rc, err
+
+
+def test_models_json_survives_a_reader_that_closes_the_pipe():
+    rc, err = _run_with_closed_stdout(["models", "--json"])
+    assert "BrokenPipeError" not in err, err
+    assert "Traceback" not in err, err
+    # a truncated answer is not an error: the reader simply stopped early
+    assert rc == 0, (rc, err)
+
+
+def test_models_human_output_survives_a_closed_pipe():
+    rc, err = _run_with_closed_stdout(["models"])
+    assert "BrokenPipe" not in err, err
+    assert "Traceback" not in err, err
+    assert rc == 0, (rc, err)
+
+
+def test_calc_json_survives_a_closed_pipe():
+    rc, err = _run_with_closed_stdout(["calc", "--model", "qwen3-8b", "--ctx", "8192", "--json"])
+    assert "BrokenPipe" not in err, err
+    assert "Traceback" not in err, err
+    assert rc == 0, (rc, err)

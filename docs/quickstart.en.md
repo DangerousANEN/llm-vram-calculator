@@ -115,6 +115,12 @@ would be wrong:
 Unsupported inputs exit with code `2` and print the reason with a migration hint
 on stderr (or a JSON object with `error` when `--json` is used).
 
+A reader that closes the pipe early (`python -m vramcalc models --json | head -5`)
+is not an error: the answer is simply truncated by the caller, stdout is released
+and the exit code stays `0`. Before 2.1.8 the same command died with
+`BrokenPipeError: [Errno 32] Broken pipe` on stderr and exit code 1, which turned
+every `| head` in a shell pipeline, Makefile or CI step into a failure.
+
 ## Runtime overhead is unknown
 
 CUDA context, allocator fragmentation, activations, workspaces, CUDA graphs and
