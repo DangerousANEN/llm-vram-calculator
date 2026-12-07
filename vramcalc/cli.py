@@ -130,6 +130,60 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
+#: Command-line options that take exactly one value, mapped to a canonical name.
+#: Repeating one of these with a DIFFERENT value used to be resolved by argparse's
+#: "last one wins" rule: `--model qwen3-8b --model qwen3-4b` exited 0 and answered
+#: for qwen3-4b, so a copy-paste mistake produced a confident wrong ledger.
+_VALUE_OPTIONS = {
+    "--model": "--model",
+    "-m": "--model",
+    "--quant": "--quant",
+    "-q": "--quant",
+    "--ctx": "--ctx",
+    "--batch": "--batch",
+    "--kv-dtype": "--kv-dtype",
+    "--overhead-gib": "--overhead-gib",
+    "--params": "--params",
+    "--kv-quant": "--kv-quant",
+    "--cpu-offload-gib": "--cpu-offload-gib",
+    "--url": "--url",
+    "--prompt": "--prompt",
+    "--tokens": "--tokens",
+    "--api-key": "--api-key",
+}
+
+
+def _repeated_value_conflicts(raw):
+    """Return ``(option, first, second)`` for a contradicted option, else None.
+
+    Identical repeats stay legal: shell-generated command lines often repeat a
+    value, and ``--json`` is valid at both levels of the parser.
+    """
+    seen = {}
+    i = 0
+    while i < len(raw):
+        token = raw[i]
+        if token == "--":
+            break
+        canonical = _VALUE_OPTIONS.get(token.split("=", 1)[0])
+        if canonical is None:
+            i += 1
+            continue
+        if "=" in token:
+            value = token.split("=", 1)[1]
+            i += 1
+        elif i + 1 < len(raw):
+            value = raw[i + 1]
+            i += 2
+        else:
+            i += 1
+            continue
+        if canonical in seen and seen[canonical] != value:
+            return canonical, seen[canonical], value
+        seen.setdefault(canonical, value)
+    return None
+
+
 def _print_models(as_json: bool) -> int:
     if as_json:
         print(json.dumps({"models": list_models(), "catalog": corpus_facts()}, indent=2, ensure_ascii=False))
@@ -435,6 +489,23 @@ def main(argv=None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw)
     as_json = bool(getattr(args, "json", False))
+    conflict = _repeated_value_conflicts(raw)
+    if conflict is not None:
+        option, first, second = conflict
+        try:
+            raise InvalidParameter(
+                f"{option} was given two different values: {first!r} and {second!r}. "
+                "The last one used to win silently, so a copy-paste mistake produced a ledger for "
+                "a model/parameter the user never chose. Keep exactly one value and re-run.",
+                code="conflicting_values",
+                details={"option": option, "values": [first, second]},
+            )
+        except CalcError as exc:
+            if as_json:
+                print(json.dumps(exc.to_dict(), indent=2, ensure_ascii=False))
+            else:
+                print(f"error [{exc.code}]: {exc.message}", file=sys.stderr)
+            return exc.exit_code
     try:
         code = 0
         if args.cmd == "models":

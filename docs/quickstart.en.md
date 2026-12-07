@@ -108,12 +108,22 @@ would be wrong:
 | CPU offload (`--cpu-offload-gib`) | `offload_unsupported` |
 | legacy parameter-count mode (`--params`) | `legacy_params_removed` |
 | `--params` together with `--model` | `conflicting_model_and_params` |
+| the same option repeated with two different values (`--model a --model b`) | `conflicting_values` |
 | `--allow-estimate` with `--legacy-heuristic` | `irrelevant_flag_for_legacy_mode` |
 | context above `max_position_embeddings` | `context_exceeds_model_max` |
 | context × batch above 33 554 432 | `positions_too_large` |
 
 Unsupported inputs exit with code `2` and print the reason with a migration hint
 on stderr (or a JSON object with `error` when `--json` is used).
+
+The refusal never tells you to add a flag you already passed. On 2.1.8
+`calc --model qwen3-8b --allow-estimate --quant q9_z` answered "Add
+--allow-estimate to accept a labelled approximation for: fp8, q2_k, …", which
+read as if `q9_z` itself were estimable; 2.1.9 says the flag was already given
+and lists what is estimable. Repeating an option with a *different* value
+(`--model qwen3-8b --model qwen3-4b`) is refused with `conflicting_values`
+instead of silently answering for the last value; an identical repeat stays
+harmless so generated command lines keep working.
 
 A reader that closes the pipe early (`python -m vramcalc models --json | head -5`)
 is not an error: the answer is simply truncated by the caller, stdout is released
