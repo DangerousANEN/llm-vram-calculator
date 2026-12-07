@@ -77,16 +77,32 @@ def model_quant_entry(model: dict, quant: str, allow_estimate: bool = False) -> 
                 ),
             }
             return entry, True
+    estimable = estimated_quants(model)
     raise UnsupportedQuant(
         f"quant {quant!r} has no exact official file listing for {model['id']}. "
         f"Published (exact): {', '.join(published_quants(model))}. "
-        f"Add --allow-estimate to accept a labelled approximation"
-        + (f" for: {', '.join(estimated_quants(model))}." if estimated_quants(model) else "."),
+        + (
+            # The flag was already on the command line: repeating "Add
+            # --allow-estimate" (observed on 2.1.8) told the user to do what they
+            # had just done, and the trailing list read as "this quant is
+            # estimable" when it is not.
+            (
+                f"--allow-estimate was already given, so the listing above is final: this quant is "
+                f"not estimable either"
+                + (f" (estimable: {', '.join(estimable)})." if estimable else ".")
+            )
+            if allow_estimate
+            else (
+                "Add --allow-estimate to accept a labelled approximation"
+                + (f" for: {', '.join(estimable)}." if estimable else ".")
+            )
+        ),
         code="unsupported_quant",
         details={
             "requested": quant,
             "published": published_quants(model),
-            "estimable": estimated_quants(model),
+            "estimable": estimable,
+            "allow_estimate": bool(allow_estimate),
         },
     )
 
